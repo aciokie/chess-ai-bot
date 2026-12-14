@@ -5,7 +5,7 @@
 - Chess.com (primary) + lichess.org (see "Lichess Support" below): `@match` covers play/game/analysis/puzzles/daily pages on chess.com plus all of lichess.org; chess.com board selectors are `chess-board, wc-chess-board`, the lichess board is driven through a virtual shim.
 - Engines are downloaded at runtime via ordered multi-source chains (unpkg → jsdelivr → this repo's GitHub release mirror); WASM bytes are SHA-256 pinned before caching. No WASM is committed to the repo. See registry below.
 - Browser extension build: `extension/` is a generated MV3 port of the userscript — all features, UI, and the H-panel keybind preserved; all 7 engines ship inside the extension. See "Browser Extension" below.
-- Auto-update: `@updateURL` / `@downloadURL` → raw.githubusercontent.com. **Bump `@version` on every push** (currently 11.9.6) or Tampermonkey won't detect the update. `extension/manifest.json` + `src/gm-polyfill.js` carry the same version — `tests/extension.test.js` fails if they drift.
+- Auto-update: `@updateURL` / `@downloadURL` → raw.githubusercontent.com. **Bump `@version` on every push** (currently 11.9.7) or Tampermonkey won't detect the update. `extension/manifest.json` + `src/gm-polyfill.js` carry the same version — `tests/extension.test.js` fails if they drift.
 - Only these GM APIs are granted: `GM_getResourceText`, `GM_getValue`, `GM_setValue`, `GM_xmlhttpRequest`, `GM_info`. The `@resource stockfish.js` (unpkg SF19 single JS) is used as the bundled loader JS for `sf19_00`.
 - Nothing to install for the userscript itself: no `package.json`, no build step. Files that must never be committed (all gitignored): `extension/engines/` (~110 MB fetched binaries), `extension/e2e-artifacts/`, `.playwright-mcp/`, and `opencode.jsonc` (contains the real Playwright MCP bridge token — project-local only, never commit).
 
@@ -38,6 +38,14 @@
   - Settings Import / Export (`btnExportSettings`, `btnImportSettings`) — serializes all `bot_*` globals and all per-model `m_<modelId>_*` settings to JSON; import with version check, alerts to refresh.
   - Analysis Export (`btnExportAnalysis`) — downloads PGN + FEN + move history + engine bestmove/eval/mate/PV/depth as a `.txt` file.
   - All new settings are wired into `DEFAULT_SETTINGS`, `loadSettings()`, `saveSetting()`, and the `createUI()` Automation section; bindings live near line 5300 next to the other checkbox handlers.
+
+- **Bugs fixed** (v11.9.7):
+  - `playMove()` had its own turn check that ignored `engineVsEngine`, so engine-vs-engine auto-moves were aborted on the opponent's turn (line ~3965).
+  - `scheduleAutoMove()` cancelled moves on the opponent's turn even in engine-vs-engine mode (line ~717).
+  - Opening Book skipped opponent turns in engine-vs-engine mode (line ~3282).
+  - `state.localPV.join(" ")` in `exportAnalysis()` crashed — `localPV` is always a string, not an array (line ~601).
+  - Stall self-heal in `checkAndAnalyze()` didn't respect `engineVsEngine` (line ~5925).
+  - `settings.localMode` referenced a nonexistent key in Anti-Draw detection — always evaluated true (line ~3634).
 
 ## Lichess Support (v11.9.5)
 - Two platforms: `IS_LICHESS` (hostname lichess.org) switches the board to a *virtual shim* (`Lichess.board()`) so the whole analyze/auto-move core runs unchanged. Chess.com-DOM visuals are replaced by `LichessOverlay` — an SVG layer inside `.cg-wrap` (viewBox `0 0 8 8`, orientation-aware) that draws move highlights, PV arrows and the red threat arrow, plus a slim native-style eval bar (`renderEval`, white/black split + score; `EvalBar.create/update` route to it via `IS_LICHESS`). Move arrows use lichess green (#81b64c) when the user kept the stock cyan `highlightColor` (#00eeff). Panel default position on lichess is top-left (fresh profiles).

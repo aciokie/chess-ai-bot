@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name Chess AI Bot afst
 // @namespace http://tampermonkey.net/
-// @version          11.9.6
+// @version          11.9.7
 // @description   An extremely advanced chess assistant for Chess.com and Lichess.org with 8 Stockfish models (19.0.0 to 9.0), tons of powerful features, and countless customization options.
 // @author        Ech0
 // @author        ACIOKIEPRO
@@ -598,7 +598,7 @@ const TRACK_URL = "https://countapi.mileshilliard.com/api/v1/hit/chess-ai-bot-in
         lines.push("Best move: " + (state.currentBestMove || "N/A"));
         lines.push("Eval: " + (state.localEval !== null ? state.localEval : "N/A"));
         lines.push("Mate: " + (state.localMate !== null ? state.localMate : "N/A"));
-        lines.push("PV: " + (state.localPV ? state.localPV.join(" ") : "N/A"));
+        lines.push("PV: " + (state.localPV !== null ? state.localPV : "N/A"));
         lines.push("Depth: " + (state.localDepth !== null ? state.localDepth : "N/A"));
         lines.push("");
         lines.push("=== End ===");
@@ -714,7 +714,7 @@ const scheduleAutoMove = (fn, delayMs) => {
             const pa = state.board.game.getPlayingAs();
             const turnNum = (tn === 1 || tn === "w" || tn === "white") ? 1 : 2;
             const paNum = (pa === 1 || pa === "w" || pa === "white") ? 1 : 2;
-            if (turnNum !== paNum) {
+            if (turnNum !== paNum && !settings.engineVsEngine) {
                 console.warn(`[SF Engine] Auto-move cancelled: not our turn anymore (turn=${turnNum}, playingAs=${paNum})`);
                 return;
             }
@@ -3279,7 +3279,7 @@ self.onmessage = function(e) {
                     const pn = board.game.getPlayingAs();
                     const turnNum = (tn === 1 || tn === "w" || tn === "white") ? 1 : 2;
                     const paNum = (pn === 1 || pn === "w" || pn === "white") ? 1 : 2;
-                    if (turnNum === paNum) {
+                    if (turnNum === paNum || settings.engineVsEngine) {
                         const from = bookMove.substring(0, 2);
                         const to = bookMove.substring(2, 4);
                         if (board.game.lichessSendMove || board.game.getLegalMoves().some(m => m.from === from && m.to === to)) {
@@ -3631,7 +3631,7 @@ self.onmessage = function(e) {
         // If we're winning but eval=0 or opponent has no legal moves after our best,
         // the position may be stalemate or heading toward it. Force re-analysis with
         // a different move if possible (use second-best PV line).
-        if (fen && settings.localMode !== "off") {
+        if (fen) {
             const hmc = AntiDraw.getHalfmoveClock(fen);
             const board = fen.split(" ")[0];
 
@@ -3962,8 +3962,7 @@ function triggerAutoMove(fen = null) {
         const pa = playingAs !== null ? playingAs : state.board.game.getPlayingAs();
         const turnNum = (tn === 1 || tn === "w" || tn === "white") ? 1 : 2;
         const paNum = (pa === 1 || pa === "w" || pa === "white") ? 1 : 2;
-        if (turnNum !== paNum) { console.warn(`[SF Engine] playMove aborted: not our turn (turn=${turnNum}, playingAs=${paNum})`); return; }
-
+        if (turnNum !== paNum && !settings.engineVsEngine) { console.warn(`[SF Engine] playMove aborted: not our turn (turn=${turnNum}, playingAs=${paNum})`); return; }
         const from = move.substring(0, 2), to = move.substring(2, 4);
         const analyzedFEN = fen || state.lastSentFEN;
         if (!analyzedFEN) { console.warn(`[SF Engine] playMove aborted: no analyzed FEN`); return; }
@@ -5922,7 +5921,7 @@ pvSettings: document.getElementById("pvSettings"),
             // board was still initializing, or a dispatched search never
             // returned. Force an analysis so automation can't silently die until
             // the user presses Analyze (throttled; engine-ready only).
-            if (isTurn && !state.isThinking && !state.pendingAnalysis
+            if ((isTurn || settings.engineVsEngine) && !state.isThinking && !state.pendingAnalysis
                 && clean === state.lastSanitizedBoardFEN
                 && clean !== (state.lastCompletedAnalysisFEN || "")
                 && state.localEngine && state.engineStatus === "ready"
