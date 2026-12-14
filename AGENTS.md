@@ -5,13 +5,17 @@
 - Chess.com (primary) + lichess.org (see "Lichess Support" below): `@match` covers play/game/analysis/puzzles/daily pages on chess.com plus all of lichess.org; chess.com board selectors are `chess-board, wc-chess-board`, the lichess board is driven through a virtual shim.
 - Engines are downloaded at runtime via ordered multi-source chains (unpkg → jsdelivr → this repo's GitHub release mirror); WASM bytes are SHA-256 pinned before caching. No WASM is committed to the repo. See registry below.
 - Browser extension build: `extension/` is a generated MV3 port of the userscript — all features, UI, and the H-panel keybind preserved; all 7 engines ship inside the extension. See "Browser Extension" below.
-- Auto-update: `@updateURL` / `@downloadURL` → raw.githubusercontent.com. **Bump `@version` on every push** (currently 11.9.5) or Tampermonkey won't detect the update. `extension/manifest.json` + `src/gm-polyfill.js` carry the same version — `tests/extension.test.js` fails if they drift.
+- Auto-update: `@updateURL` / `@downloadURL` → raw.githubusercontent.com. **Bump `@version` on every push** (currently 11.9.6) or Tampermonkey won't detect the update. `extension/manifest.json` + `src/gm-polyfill.js` carry the same version — `tests/extension.test.js` fails if they drift.
 - Only these GM APIs are granted: `GM_getResourceText`, `GM_getValue`, `GM_setValue`, `GM_xmlhttpRequest`, `GM_info`. The `@resource stockfish.js` (unpkg SF19 single JS) is used as the bundled loader JS for `sf19_00`.
+- Nothing to install for the userscript itself: no `package.json`, no build step. Files that must never be committed (all gitignored): `extension/engines/` (~110 MB fetched binaries), `extension/e2e-artifacts/`, `.playwright-mcp/`, and `opencode.jsonc` (contains the real Playwright MCP bridge token — project-local only, never commit).
 
 ## Commands
 - Syntax check (the closest thing to a lint): `node --check chess-ai-bot.user.js`
-- **ALWAYS PUSH WHEN DONE — standing repo rule**: every completed task must be committed and pushed to `main` (`git push origin main`) without waiting to be asked; unpushed work is not done. Bump `@version` whenever the userscript changed. Never force-push or rewrite pushed history.
-- Releases: for engine-file or release-worthy changes, also push a `v*` tag matching `@version` — it publishes the **engine mirror release** (`.github/workflows/release-engine-mirror.yml`): downloads, hash-verifies and republishes existing CDN engine files as release assets (no compilation involved). Pushing `main` alone triggers no CI.
+- Full CI pipeline (runs locally and on GitHub Actions): `npm run ci` (= `syntax` + `lint` + `test`). Lint alone: `npm run lint`; format: `npm run format`; format check: `npm run format:check`.
+- Offline tests: `node tests/run-all.js` (7 files, zero deps). Live CDN + pinned-hash verification (~120 MB): `node tests/verify-engine-sources.js --quick`.
+- **ALWAYS PUSH WHEN DONE — standing repo rule**: every completed task must be committed and pushed to `main` (`git push origin main`) without waiting to be asked; unpushed work is not done. Bump `@version` whenever the userscript changed (also `extension/manifest.json`). Never force-push or rewrite pushed history.
+- Before pushing: `npm run ci` must pass, then `node extension/build.mjs` must be run to regenerate `extension/src/bot.js` (the parity test fails if stale).
+- Releases: for engine-file or release-worthy changes, also push a `v*` tag matching `@version` — it publishes the **engine mirror release** (`.github/workflows/release-engine-mirror.yml`). Pushing `main` alone triggers no CI; `.github/workflows/ci.yml` runs `npm run ci` on every push/PR, and `.github/workflows/engine-verify.yml` verifies engine hashes weekly.
 - Tests (offline, zero deps): `node tests/run-all.js` runs registry structure, download-integrity units, the worker-bootstrap simulation, the mirror-workflow cross-check, the extension parity checks, and both Lichess suites (UCI→FEN + read-path/socket-capture). Individual files run directly (`node tests/<file>.js`). Live CDN + pinned-hash verification (~120 MB download): `node tests/verify-engine-sources.js` (options: `--quick`, `--model=<id>`).
 - Extension: `node extension/build.mjs` regenerates `extension/src/bot.js` from the userscript (never edit it directly; `--check` verifies sync and exits non-zero when stale). Always rebuild after userscript edits or the parity test fails. `node extension/download-engines.mjs` fetches + hash-verifies the bundled engine files (git-ignored).
 - Legacy: `tests/userscript-test.spec.js` is a Playwright smoke test. No package.json — install ad hoc (`npm i -D @playwright/test && npx playwright install chromium`); test 2 assumes a manually logged-in Chess.com session.
@@ -27,6 +31,13 @@
 - Settings: global `bot_<key>`, per-model `m_<modelId>_<key>` (hydrated into the `settings.local*` working copies by `loadModelSettings()`). `engineMode` is forced to `"local"` at startup.
 - Turn gating: analysis and auto-move only run when `isOurTurnNow()`; FEN comes from `state.board.game.getFEN()` via `getRawBoardFEN()`. Board reads are memoized with a 2-5s backup poll.
 - Anti-cheat: after every 12-25 analysis ticks `shouldPauseAnalysis()` skips 0.7-2.5s (disabled in bulletMode).
+- **New features** (v11.9.6):
+  - Blunder Alert (`chkBlunderAlert` / `inpBlunderThresh`) — warns in `#blunderAlert` when our eval drops by `blunderThreshold` cp between our analyses.
+  - Puzzle Mode (`chkPuzzleMode`) — hides the engine bestmove so the user can guess.
+  - Engine vs Engine (`chkEngineVsEngine`) — bypasses turn gating so the engine moves on both sides; bypasses Opening Book / legality checks like lichess (`lichessSendMove` marker).
+  - Settings Import / Export (`btnExportSettings`, `btnImportSettings`) — serializes all `bot_*` globals and all per-model `m_<modelId>_*` settings to JSON; import with version check, alerts to refresh.
+  - Analysis Export (`btnExportAnalysis`) — downloads PGN + FEN + move history + engine bestmove/eval/mate/PV/depth as a `.txt` file.
+  - All new settings are wired into `DEFAULT_SETTINGS`, `loadSettings()`, `saveSetting()`, and the `createUI()` Automation section; bindings live near line 5300 next to the other checkbox handlers.
 
 ## Lichess Support (v11.9.5)
 - Two platforms: `IS_LICHESS` (hostname lichess.org) switches the board to a *virtual shim* (`Lichess.board()`) so the whole analyze/auto-move core runs unchanged. Chess.com-DOM visuals are replaced by `LichessOverlay` — an SVG layer inside `.cg-wrap` (viewBox `0 0 8 8`, orientation-aware) that draws move highlights, PV arrows and the red threat arrow, plus a slim native-style eval bar (`renderEval`, white/black split + score; `EvalBar.create/update` route to it via `IS_LICHESS`). Move arrows use lichess green (#81b64c) when the user kept the stock cyan `highlightColor` (#00eeff). Panel default position on lichess is top-left (fresh profiles).

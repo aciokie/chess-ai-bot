@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name Chess AI Bot afst
 // @namespace http://tampermonkey.net/
-// @version          11.9.5
+// @version          11.9.6
 // @description   An extremely advanced chess assistant for Chess.com and Lichess.org with 8 Stockfish models (19.0.0 to 9.0), tons of powerful features, and countless customization options.
 // @author        Ech0
 // @author        ACIOKIEPRO
@@ -325,6 +325,7 @@ const TRACK_URL = "https://countapi.mileshilliard.com/api/v1/hit/chess-ai-bot-in
         localMate: null,
         localPV: null,
         localDepth: null,
+        lastEval: null,
         rematchAttempted: false,
         rematchTimeout: null,
         _rematchQuickRetries: 0,
@@ -409,6 +410,13 @@ const TRACK_URL = "https://countapi.mileshilliard.com/api/v1/hit/chess-ai-bot-in
         autoRematch: false,
         // ─── Bullet Mode ──
         bulletMode: false,
+        // ─── Blunder Alert ──
+        blunderAlert: false,
+        blunderThreshold: 100,
+        // ─── Puzzle / Trainer Mode ──
+        puzzleMode: false,
+        // ─── Engine vs Engine ──
+        engineVsEngine: false,
     };
     const settings = { ...DEFAULT_SETTINGS };
     // --- COLOR HELPERS ---
@@ -488,6 +496,123 @@ const TRACK_URL = "https://countapi.mileshilliard.com/api/v1/hit/chess-ai-bot-in
         settings.localContempt      = g("localContempt",     d.contempt      ?? 24);
     }
 
+    // ─── SETTINGS IMPORT / EXPORT ─────────────────────────────────────────────
+    // Exports every global setting (bot_*) and every per-model setting
+    // (m_<modelId>_* for each registered model) to a JSON file the user can save
+    // and re-import on another machine/browser.
+    function exportAllSettings() {
+        const data = { v: 1, ts: Date.now(), global: {}, model: {} };
+        Object.keys(DEFAULT_SETTINGS).forEach((k) => {
+            data.global[k] = settings[k];
+        });
+        LOCAL_ENGINES.forEach((m) => {
+            const modelData = {};
+            const prefix = `m_${m.id}_`;
+            // Read all known per-model keys plus any extra stored under this model
+            ["localHashMB","localMoveOverhead","localSkillLevel","localLimitStrength",
+             "localElo","localShowWDL","localMinThinkTime","localSlowMover","localContempt"].forEach((k) => {
+                const v = GM_getValue(prefix + k);
+                if (v !== undefined) modelData[k] = v;
+            });
+            data.model[m.id] = modelData;
+        });
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `chess-ai-bot-settings-${new Date().toISOString().slice(0,10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        log("[SF Engine] Settings exported.");
+    }
+
+    function importAllSettingsPrompt() {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".json";
+        input.onchange = (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                try { importAllSettings(JSON.parse(ev.target.result)); }
+                catch (err) { alert("Invalid settings file: " + err.message); }
+            };
+            reader.readAsText(file);
+        };
+        input.click();
+    }
+
+    function importAllSettings(data) {
+        if (!data || data.v !== 1) throw new Error("Unsupported settings format");
+        // Global settings
+        if (data.global) {
+            Object.entries(data.global).forEach(([k, v]) => {
+                if (k in DEFAULT_SETTINGS) { settings[k] = v; GM_setValue(`bot_${k}`, v); }
+            });
+        }
+        // Per-model settings
+        if (data.model) {
+            Object.entries(data.model).forEach(([mid, modelData]) => {
+                if (!LOCAL_ENGINES.some((m) => m.id === mid)) return;
+                Object.entries(modelData).forEach(([k, v]) => {
+                    GM_setValue(`m_${mid}_${k}`, v);
+                });
+            });
+        }
+        log("[SF Engine] Settings imported — refresh the page to apply.");
+        alert("Settings imported. Refresh the page to apply them.");
+    }
+
+    // ─── GAME ANALYSIS EXPORT ─────────────────────────────────────────────────
+    // Exports the current game + engine analysis as a downloadable .txt file:
+    // PGN (if the board game object provides it), current FEN, bestmove, eval,
+    // mate score, PV, depth, and search time.
+    function exportAnalysis() {
+        const board = state.board;
+        let pgn = "N/A", fen = "N/A", moves = "N/A";
+        try {
+            if (board && board.game) {
+                if (typeof board.game.pgn === "function") pgn = board.game.pgn();
+                if (typeof board.game.getFEN === "function") fen = board.game.getFEN();
+                if (typeof board.game.history === "function") moves = board.game.history().join(" ");
+            }
+        } catch (e) { /* best effort */ }
+        const lines = [];
+        lines.push("=== Chess AI Bot — Game Analysis Export ===");
+        lines.push("Generated: " + new Date().toISOString());
+        lines.push("Model: " + (settings.localModelId || "sf19_small") + " | Depth: " + settings.depth);
+        lines.push("");
+        lines.push("--- PGN ---");
+        lines.push(pgn);
+        lines.push("");
+        lines.push("--- FEN ---");
+        lines.push(fen);
+        lines.push("");
+        lines.push("--- Move History ---");
+        lines.push(moves);
+        lines.push("");
+        lines.push("--- Engine Analysis ---");
+        lines.push("Best move: " + (state.currentBestMove || "N/A"));
+        lines.push("Eval: " + (state.localEval !== null ? state.localEval : "N/A"));
+        lines.push("Mate: " + (state.localMate !== null ? state.localMate : "N/A"));
+        lines.push("PV: " + (state.localPV ? state.localPV.join(" ") : "N/A"));
+        lines.push("Depth: " + (state.localDepth !== null ? state.localDepth : "N/A"));
+        lines.push("");
+        lines.push("=== End ===");
+        const blob = new Blob([lines.join("\n")], { type: "text/plain" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `chess-ai-bot-analysis-${new Date().toISOString().slice(0,13)}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        log("[SF Engine] Analysis exported.");
+    }
     // Load a compiled module from IndexedDB for a specific model
     function loadCompiledModule(modelId, cb) {
         openCache((dbErr, db) => {
@@ -3481,6 +3606,25 @@ self.onmessage = function(e) {
         const normMate = mateNum;
         state.currentMateNorm = normMate;
 
+        // ─── Blunder Alert ── warn when our eval collapses by >= threshold cp
+        if (settings.blunderAlert && state.lastEval !== null && normEval !== null && isOurTurnNow()) {
+            const dropCp = Math.round((state.lastEval - normEval) * 100);
+            if (dropCp >= settings.blunderThreshold) {
+                const alertEl = document.getElementById("blunderAlert");
+                if (alertEl) {
+                    alertEl.textContent = `🚨 BLUNDER: −${dropCp} cp (${state.lastEval.toFixed(2)} → ${normEval.toFixed(2)})`;
+                    alertEl.style.display = "block";
+                    setTimeout(() => { alertEl.style.display = "none"; }, 5000);
+                }
+                log(`[SF Engine] Blunder alert: −${dropCp}cp`);
+            }
+        }
+        state.lastEval = normEval;
+
+        // ─── Puzzle Mode ── hide the engine bestmove so the user can guess
+        const puzzleHidden = settings.puzzleMode && isOurTurnNow();
+
+
         if (settings.showEvalBar) EvalBar.update(normEval, normMate);
 
         // ─── ANTI-DRAW: Stalemate + Insufficient Material detection ──
@@ -3530,7 +3674,7 @@ self.onmessage = function(e) {
         }
         const statusData = getEvalStatusData(numericValForStatus, isMate);
         const durHtml = duration ? `<span style="font-size:0.7em; color:#aaa; font-weight:normal;">(${duration}s)</span>` : "";
-        state.lastMoveResult = `✅ Best: <span style="font-weight:bold; color:var(--bot-primary);">${bestMove}</span>`;
+        state.lastMoveResult = puzzleHidden ? "🧩 Puzzle: guess the move — engine bestmove hidden" : `✅ Best: <span style="font-weight:bold; color:var(--bot-primary);">${bestMove}</span>`;
 
         // ─── Threat Detection ── detect if opponent's last move created a threat
         // using the current analysis result. Only runs when it's our turn
@@ -3693,7 +3837,7 @@ function triggerAutoMove(fen = null) {
      const pa = state.board.game.getPlayingAs();
      const turnNum = (tn === 1 || tn === "w" || tn === "white") ? 1 : 2;
      const paNum = (pa === 1 || pa === "w" || pa === "white") ? 1 : 2;
-     if (turnNum !== paNum) { console.debug(`[SF Engine] triggerAutoMove aborted: not our turn (turn=${turnNum}, playingAs=${paNum})`); return; }
+     if (!settings.engineVsEngine && turnNum !== paNum) { console.debug(`[SF Engine] triggerAutoMove aborted: not our turn (turn=${turnNum}, playingAs=${paNum})`); return; }
 
      // Race condition guard: verify the board hasn't changed since THIS analysis
      // started. `fen` is the exact position this move was computed for (captured
@@ -4590,6 +4734,7 @@ function triggerAutoMove(fen = null) {
                 <div id="panelContent">
                     <div id="statusBox">${state.lastLiveResult}</div>
                     <div id="moveResult">${state.lastMoveResult}</div>
+                    <div id="blunderAlert" style="display:none; background:#c0392b; color:#fff; padding:6px 10px; border-radius:4px; margin-top:6px; font-weight:bold; text-align:center; font-size:0.9em;"></div>
 
                     <div class="sect">
                         <div class="sect-title">Engine</div>
@@ -4654,6 +4799,16 @@ function triggerAutoMove(fen = null) {
                             <div class="auto-checks" style="margin-top:4px;">
                                 <label><input type="checkbox" id="chkRematch" ${settings.autoRematch ? "checked" : ""}> Auto-Rematch</label>
                             </div>
+                            <div class="auto-checks" style="margin-top:4px;">
+                                <label><input type="checkbox" id="chkBlunderAlert" ${settings.blunderAlert ? "checked" : ""}> Blunder Alert</label>
+                                <label>⚠ &ge; <input type="number" id="inpBlunderThresh" min="10" max="500" value="${settings.blunderThreshold}" style="width:45px;"> cp</label>
+                            </div>
+                            <div class="auto-checks" style="margin-top:4px;">
+                                <label><input type="checkbox" id="chkPuzzleMode" ${settings.puzzleMode ? "checked" : ""}> Puzzle Mode</label>
+                            </div>
+                            <div class="auto-checks" style="margin-top:4px;">
+                                <label><input type="checkbox" id="chkEngineVsEngine" ${settings.engineVsEngine ? "checked" : ""}> Engine vs Engine</label>
+                            </div>
                     </div>
 
                     <div class="sect">
@@ -4682,6 +4837,9 @@ function triggerAutoMove(fen = null) {
 <div class="btn-row">
                         <button id="btnAnalyze">▶ Analyze</button>
                         <button id="btnRematch" style="background:#c0392b !important; color:white !important;">🔄 Rematch</button>
+                        <button id="btnExportSettings" style="background:#27ae60 !important; color:white !important;">📤 Export Settings</button>
+                        <button id="btnImportSettings" style="background:#f39c12 !important; color:#111 !important;">📥 Import Settings</button>
+                        <button id="btnExportAnalysis" style="background:#8e44ad !important; color:white !important;">📋 Export Analysis</button>
                         <button id="custBtn">🎨 Visuals & Theme</button>
                         <button id="localBtn">⚙ Local Engine Settings</button>
                     </div>
@@ -5313,6 +5471,28 @@ pvSettings: document.getElementById("pvSettings"),
         if (chkHumanizer)   chkHumanizer.onchange  = (e) => { settings.humanizer = e.target.checked; saveSetting("humanizer", e.target.checked); };
         if (inpHumanizeRate) inpHumanizeRate.oninput = (e) => { const v = Math.min(80, Math.max(5, parseInt(e.target.value) || 15)); settings.humanizeRate = v; saveSetting("humanizeRate", v); };
         if (state.ui.chkRematch) state.ui.chkRematch.onchange = (e) => { settings.autoRematch = e.target.checked; saveSetting("autoRematch", e.target.checked); };
+
+        // ─── Blunder Alert ──
+        const chkBlunderAlert = document.getElementById("chkBlunderAlert");
+        const inpBlunderThresh = document.getElementById("inpBlunderThresh");
+        const chkPuzzleMode = document.getElementById("chkPuzzleMode");
+        if (chkBlunderAlert) chkBlunderAlert.onchange = (e) => { settings.blunderAlert = e.target.checked; saveSetting("blunderAlert", e.target.checked); };
+        if (inpBlunderThresh) inpBlunderThresh.oninput = (e) => { const v = Math.min(500, Math.max(10, parseInt(e.target.value) || 100)); settings.blunderThreshold = v; saveSetting("blunderThreshold", v); };
+        if (chkPuzzleMode) chkPuzzleMode.onchange = (e) => { settings.puzzleMode = e.target.checked; saveSetting("puzzleMode", e.target.checked); };
+
+        // ─── Engine vs Engine ──
+        const chkEngineVsEngine = document.getElementById("chkEngineVsEngine");
+        if (chkEngineVsEngine) chkEngineVsEngine.onchange = (e) => { settings.engineVsEngine = e.target.checked; saveSetting("engineVsEngine", e.target.checked); };
+
+        // ─── Settings Import / Export ──
+        const btnExportSettings = document.getElementById("btnExportSettings");
+        const btnImportSettings = document.getElementById("btnImportSettings");
+        if (btnExportSettings) btnExportSettings.onclick = exportAllSettings;
+        if (btnImportSettings) btnImportSettings.onclick = importAllSettingsPrompt;
+
+        // ─── Analysis Export ──
+        const btnExportAnalysis = document.getElementById("btnExportAnalysis");
+        if (btnExportAnalysis) btnExportAnalysis.onclick = exportAnalysis;
         // Toggle the visibility of the Keybind row when Auto-Move is checked/unchecked
         bind(state.ui.chkHideAfterMove, "hideAfterMove", "chk"); bind(state.ui.chkPV, "showPVArrows", "chk");
         bind(state.ui.chkMoveHighlights, "showMoveHighlights", "chk");
@@ -5718,7 +5898,7 @@ pvSettings: document.getElementById("pvSettings"),
                 state.premovePVIndex = 0;
                 console.log(`[SF Engine] PV premove done, resuming normal analysis`);
             }
-            if (isTurn && clean !== state.lastSanitizedBoardFEN) {
+            if ((isTurn || settings.engineVsEngine) && clean !== state.lastSanitizedBoardFEN) {
                 // Subtle anti-cheat: rarely skip analysis start (short pause)
                 if (!state.pendingAnalysis && !shouldPauseAnalysis()) {
                     // Brief human-glance delay before analyzing starts — skipped

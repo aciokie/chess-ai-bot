@@ -1,0 +1,12 @@
+# Legacy single-file userscript — mixed style, do not reformat
+chess-ai-bot.user.js
+
+# These are parsed by tests with quote-specific regexes — keep original style
+extension/build.mjs
+extension/src/ext-urls.js
+extension/download-engines.mjs
+
+# Git-ignored build outputs
+extension/engines/
+extension/e2e-artifacts/
+node_modules/

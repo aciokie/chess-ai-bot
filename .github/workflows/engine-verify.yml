@@ -1,0 +1,23 @@
+name: Verify engine sources
+
+on:
+  schedule:
+    - cron: '0 2 * * 0'   # weekly, Sundays 02:00 UTC
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Live CDN + pinned-hash verification (~120 MB)
+        run: npm run test:engine-sources

@@ -1,0 +1,26 @@
+{
+  "name": "chess-ai-bot",
+  "version": "11.9.5",
+  "description": "Chess AI Bot userscript — Stockfish-powered chess assistant for Chess.com and Lichess.org",
+  "private": true,
+  "scripts": {
+    "lint": "eslint chess-ai-bot.user.js extension/src/ tests/",
+    "format": "prettier --write chess-ai-bot.user.js extension/src/ tests/",
+    "format:check": "prettier --check chess-ai-bot.user.js extension/src/ tests/",
+    "test": "node tests/run-all.js",
+    "test:engine-sources": "node tests/verify-engine-sources.js --quick",
+    "extension:build": "node extension/build.mjs",
+    "extension:check": "node extension/build.mjs --check",
+    "extension:download-engines": "node extension/download-engines.mjs",
+    "extension:e2e": "node extension/e2e-test.mjs",
+    "syntax": "node --check chess-ai-bot.user.js",
+    "ci": "npm run syntax && npm run lint && npm run test"
+  },
+  "devDependencies": {
+    "eslint": "^8.57.0",
+    "prettier": "^3.2.5"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

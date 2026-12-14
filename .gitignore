@@ -10,3 +10,6 @@ extension/e2e-artifacts/
 
 # Local OpenCode config — contains the Playwright MCP bridge token (project-scoped, never commit)
 opencode.jsonc
+
+# Node dependencies
+node_modules/
